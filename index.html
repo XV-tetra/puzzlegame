@@ -424,7 +424,6 @@
   </div>
 
   <script>
-    // 10色すべてが明確に区別できる高彩度パレット（オレンジの重複を解消）
     const VIVID_COLORS = [
       '#ff5e57', // 1. コーラルレッド（赤）
       '#ff9f1a', // 2. ビビッドオレンジ（橙）
@@ -444,7 +443,11 @@
     let currentMode = 8;
     let boardSize = 8;
     let queensPerUnit = 1;
+    let maxLives = 3;
     let autoFillXEnabled = true;
+
+    // 事前生成ストック（待ち時間ゼロ化用）
+    const puzzleCache = { 8: null, 10: null };
 
     let solutionGrid = [];
     let regions = [];
@@ -482,6 +485,7 @@
       currentMode = size;
       boardSize = size;
       queensPerUnit = (size === 8) ? 1 : 2;
+      maxLives = (size === 8) ? 3 : 5;
 
       document.getElementById('mode-8').classList.toggle('active', size === 8);
       document.getElementById('mode-10').classList.toggle('active', size === 10);
@@ -493,6 +497,7 @@
       newGame();
     }
 
+    // 1. 有効なクイーン配置を生成
     function generateValidSolution(size, countPerUnit) {
       const grid = Array.from({ length: size }, () => Array(size).fill(0));
       const colCounts = Array(size).fill(0);
@@ -537,11 +542,12 @@
       return grid;
     }
 
+    // 2. バランスの良い連結領域を生成
     function generateBalancedRegions(solGrid, size, countPerUnit) {
       const dirs = [[-1, 0], [1, 0], [0, -1], [0, 1]];
       const globalMaxCap = (size === 8) ? MAX_CELLS_8x8 : MAX_CELLS_10x10;
 
-      for (let attempt = 0; attempt < 100; attempt++) {
+      for (let attempt = 0; attempt < 40; attempt++) {
         const grid = Array.from({ length: size }, () => Array(size).fill(-1));
         const frontiers = Array.from({ length: size }, () => []);
         const sizes = Array(size).fill(0);
@@ -587,7 +593,6 @@
             sizes[i] = 1;
           }
         } else {
-          // 10×10（2個置き）：20個のクイーンを確実に10ペア（10色）に分割
           const used = Array(queens.length).fill(false);
           let regId = 0;
           for (let i = 0; i < queens.length; i++) {
@@ -693,7 +698,6 @@
           }
         }
 
-        // 全マス埋まり、かつ全領域(size色すべて)が1塊につながっているか厳密チェック
         if (unassigned === 0 && areAllRegionsConnected(grid, size, countPerUnit)) {
           return grid;
         }
@@ -701,140 +705,234 @@
       return null;
     }
 
+    // BFSで全領域の連結性を高速チェック
     function areAllRegionsConnected(grid, size, countPerUnit) {
       const dirs = [[-1, 0], [1, 0], [0, -1], [0, 1]];
       const minRequiredCells = (countPerUnit === 1) ? 1 : 3;
 
       for (let reg = 0; reg < size; reg++) {
-        const cells = [];
+        let startR = -1, startC = -1, totalCount = 0;
         for (let r = 0; r < size; r++) {
           for (let c = 0; c < size; c++) {
-            if (grid[r][c] === reg) cells.push([r, c]);
+            if (grid[r][c] === reg) {
+              if (startR === -1) { startR = r; startC = c; }
+              totalCount++;
+            }
           }
         }
-        if (cells.length < minRequiredCells) return false;
+        if (totalCount < minRequiredCells) return false;
 
-        const visited = new Set([`${cells[0][0]},${cells[0][1]}`]);
-        const queue = [cells[0]];
+        const visited = Array.from({ length: size }, () => Array(size).fill(false));
+        visited[startR][startC] = true;
+        const queue = [[startR, startC]];
+        let visitedCount = 1;
+
         while (queue.length > 0) {
-          const [r, c] = queue.shift();
+          const [r, c] = queue.pop();
           for (const [dr, dc] of dirs) {
             const nr = r + dr, nc = c + dc;
-            const key = `${nr},${nc}`;
-            if (nr >= 0 && nr < size && nc >= 0 && nc < size && grid[nr][nc] === reg && !visited.has(key)) {
-              visited.add(key);
+            if (nr >= 0 && nr < size && nc >= 0 && nc < size && !visited[nr][nc] && grid[nr][nc] === reg) {
+              visited[nr][nc] = true;
+              visitedCount++;
               queue.push([nr, nc]);
             }
           }
         }
-        if (visited.size !== cells.length) return false;
+        if (visitedCount !== totalCount) return false;
       }
       return true;
     }
 
-    function hasUniqueSolution8(regGrid) {
-      let solutionCount = 0;
-      let usedColsMask = 0;
-      let usedRegsMask = 0;
+    // 3. 高速MRVソルバー
+    function findSolutionsUpToTwo(regGrid, size, countPerUnit) {
+      const solutions = [];
+      const rowCounts = Array(size).fill(0);
+      const colCounts = Array(size).fill(0);
+      const regCounts = Array(size).fill(0);
+      const board = Array.from({ length: size }, () => Array(size).fill(0));
 
-      function backtrack(row, prevCol) {
-        if (row === 8) {
-          solutionCount++;
-          return;
-        }
-        for (let col = 0; col < 8; col++) {
-          if (prevCol !== -1 && Math.abs(col - prevCol) <= 1) continue;
-          if ((usedColsMask & (1 << col)) !== 0) continue;
-          const reg = regGrid[row][col];
-          if ((usedRegsMask & (1 << reg)) !== 0) continue;
-
-          usedColsMask |= (1 << col);
-          usedRegsMask |= (1 << reg);
-          backtrack(row + 1, col);
-          usedColsMask &= ~(1 << col);
-          usedRegsMask &= ~(1 << reg);
-
-          if (solutionCount > 1) return;
-        }
+      const rowOrder = Array.from({ length: size }, (_, i) => i);
+      const regSizes = Array(size).fill(0);
+      for (let r = 0; r < size; r++) {
+        for (let c = 0; c < size; c++) regSizes[regGrid[r][c]]++;
       }
-      backtrack(0, -1);
-      return solutionCount === 1;
-    }
-
-    function hasUniqueSolution10(regGrid) {
-      let solutionCount = 0;
-      const colCounts = Array(10).fill(0);
-      const regCounts = Array(10).fill(0);
-      const placed = Array.from({ length: 10 }, () => Array(10).fill(0));
-
-      function backtrack(row, placedInRow, startCol) {
-        if (row === 10) {
-          solutionCount++;
-          return;
+      rowOrder.sort((a, b) => {
+        let minA = 99, minB = 99;
+        for (let c = 0; c < size; c++) {
+          minA = Math.min(minA, regSizes[regGrid[a][c]]);
+          minB = Math.min(minB, regSizes[regGrid[b][c]]);
         }
-        if (placedInRow === 2) {
-          backtrack(row + 1, 0, 0);
-          return;
-        }
-        if (10 - startCol < (2 - placedInRow)) return;
+        return minA - minB;
+      });
 
-        for (let col = startCol; col < 10; col++) {
-          if (colCounts[col] >= 2) continue;
-          const reg = regGrid[row][col];
-          if (regCounts[reg] >= 2) continue;
-
-          if (row > 0) {
-            if ((col > 0 && placed[row - 1][col - 1]) ||
-                placed[row - 1][col] ||
-                (col < 9 && placed[row - 1][col + 1])) {
-              continue;
-            }
+      function canPlace(r, c) {
+        if (rowCounts[r] >= countPerUnit || colCounts[c] >= countPerUnit) return false;
+        if (regCounts[regGrid[r][c]] >= countPerUnit) return false;
+        for (let dr = -1; dr <= 1; dr++) {
+          for (let dc = -1; dc <= 1; dc++) {
+            const nr = r + dr, nc = c + dc;
+            if (nr >= 0 && nr < size && nc >= 0 && nc < size && board[nr][nc] === 1) return false;
           }
+        }
+        return true;
+      }
 
-          placed[row][col] = 1;
-          colCounts[col]++;
+      function backtrack(rowIdx, placedInRow, startCol) {
+        if (rowIdx === size) {
+          solutions.push(board.map(row => [...row]));
+          return;
+        }
+        const r = rowOrder[rowIdx];
+
+        if (placedInRow === countPerUnit) {
+          backtrack(rowIdx + 1, 0, 0);
+          return;
+        }
+
+        if (size - startCol < (countPerUnit - placedInRow)) return;
+
+        for (let reg = 0; reg < size; reg++) {
+          if (regCounts[reg] < countPerUnit) {
+            let possible = 0;
+            for (let rr = rowIdx; rr < size; rr++) {
+              const actualR = rowOrder[rr];
+              const cStart = (rr === rowIdx) ? startCol : 0;
+              for (let cc = cStart; cc < size; cc++) {
+                if (regGrid[actualR][cc] === reg && canPlace(actualR, cc)) {
+                  possible++;
+                }
+              }
+            }
+            if (possible < (countPerUnit - regCounts[reg])) return;
+          }
+        }
+
+        for (let c = startCol; c < size; c++) {
+          if (!canPlace(r, c)) continue;
+
+          const reg = regGrid[r][c];
+          board[r][c] = 1;
+          rowCounts[r]++;
+          colCounts[c]++;
           regCounts[reg]++;
 
-          backtrack(row, placedInRow + 1, col + 2);
+          backtrack(rowIdx, placedInRow + 1, c + 2);
 
-          placed[row][col] = 0;
-          colCounts[col]--;
+          board[r][c] = 0;
+          rowCounts[r]--;
+          colCounts[c]--;
           regCounts[reg]--;
 
-          if (solutionCount > 1) return;
+          if (solutions.length >= 2) return;
         }
       }
 
       backtrack(0, 0, 0);
-      return solutionCount === 1;
+      return solutions;
     }
 
-    function generatePuzzle() {
+    // 4. 別解が見つかった場合、境界を1マス塗り替えて別解を潰す
+    function repairToUniqueSolution(solGrid, regGrid, size, countPerUnit) {
+      const dirs = [[-1, 0], [1, 0], [0, -1], [0, 1]];
+      const globalMaxCap = (size === 8) ? MAX_CELLS_8x8 : MAX_CELLS_10x10;
+
+      for (let step = 0; step < 25; step++) {
+        const sols = findSolutionsUpToTwo(regGrid, size, countPerUnit);
+        if (sols.length === 1) return true;
+        if (sols.length === 0) return false;
+
+        let altSol = sols[0];
+        let isSame = true;
+        for (let r = 0; r < size; r++) {
+          for (let c = 0; c < size; c++) {
+            if (altSol[r][c] !== solGrid[r][c]) { isSame = false; break; }
+          }
+          if (!isSame) break;
+        }
+        if (isSame) altSol = sols[1];
+
+        const diffCells = [];
+        for (let r = 0; r < size; r++) {
+          for (let c = 0; c < size; c++) {
+            if (altSol[r][c] === 1 && solGrid[r][c] === 0) {
+              diffCells.push([r, c]);
+            }
+          }
+        }
+        for (let i = diffCells.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [diffCells[i], diffCells[j]] = [diffCells[j], diffCells[i]];
+        }
+
+        let repaired = false;
+        for (const [r, c] of diffCells) {
+          const oldReg = regGrid[r][c];
+          const adjRegs = new Set();
+          for (const [dr, dc] of dirs) {
+            const nr = r + dr, nc = c + dc;
+            if (nr >= 0 && nr < size && nc >= 0 && nc < size && regGrid[nr][nc] !== oldReg) {
+              adjRegs.add(regGrid[nr][nc]);
+            }
+          }
+          for (const newReg of adjRegs) {
+            let newRegSize = 0;
+            for (let rr = 0; rr < size; rr++) {
+              for (let cc = 0; cc < size; cc++) if (regGrid[rr][cc] === newReg) newRegSize++;
+            }
+            if (newRegSize + 1 > globalMaxCap + 1) continue;
+
+            regGrid[r][c] = newReg;
+            if (areAllRegionsConnected(regGrid, size, countPerUnit)) {
+              repaired = true;
+              break;
+            }
+            regGrid[r][c] = oldReg;
+          }
+          if (repaired) break;
+        }
+        if (!repaired) break;
+      }
+      return findSolutionsUpToTwo(regGrid, size, countPerUnit).length === 1;
+    }
+
+    function createPuzzleNow(size, countPerUnit) {
       while (true) {
-        const sol = generateValidSolution(boardSize, queensPerUnit);
-        const regGrid = generateBalancedRegions(sol, boardSize, queensPerUnit);
+        const sol = generateValidSolution(size, countPerUnit);
+        const regGrid = generateBalancedRegions(sol, size, countPerUnit);
         if (!regGrid) continue;
 
-        const isUnique = (boardSize === 8)
-          ? hasUniqueSolution8(regGrid)
-          : hasUniqueSolution10(regGrid);
-
-        if (isUnique) {
+        if (repairToUniqueSolution(sol, regGrid, size, countPerUnit)) {
           return { sol, regGrid };
         }
       }
     }
 
+    function prefetchNextPuzzle(size) {
+      setTimeout(() => {
+        if (!puzzleCache[size]) {
+          const count = (size === 8) ? 1 : 2;
+          puzzleCache[size] = createPuzzleNow(size, count);
+        }
+      }, 60);
+    }
+
     function newGame() {
-      const puzzle = generatePuzzle();
+      let puzzle = puzzleCache[boardSize];
+      if (puzzle) {
+        puzzleCache[boardSize] = null;
+      } else {
+        puzzle = createPuzzleNow(boardSize, queensPerUnit);
+      }
       solutionGrid = puzzle.sol;
       regions = puzzle.regGrid;
       resetCurrentBoard();
+
+      prefetchNextPuzzle(boardSize);
     }
 
     function resetCurrentBoard() {
       cellStates = Array.from({ length: boardSize }, () => Array(boardSize).fill(0));
-      lives = 3;
+      lives = maxLives;
       isGameOver = false;
       modalEl.classList.remove('active');
       startTimer();
@@ -869,10 +967,9 @@
         }
       }
       remainingEl.textContent = totalTargets - placed;
-      livesEl.textContent = '❤️'.repeat(Math.max(0, lives)) + '🖤'.repeat(Math.max(0, 3 - lives));
+      livesEl.textContent = '❤️'.repeat(Math.max(0, lives)) + '🖤'.repeat(Math.max(0, maxLives - lives));
     }
 
-    // 盤面描画（太線を廃止し、余白のある角丸タイルを描画）
     function renderBoard() {
       boardEl.innerHTML = '';
       boardEl.className = `board grid-${boardSize}`;
@@ -1091,6 +1188,7 @@
     }
 
     setMode(8);
+    setTimeout(() => prefetchNextPuzzle(10), 200);
   </script>
 </body>
 </html>

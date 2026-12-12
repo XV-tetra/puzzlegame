@@ -1,4 +1,4 @@
-const CACHE_NAME = 'logic-puzzle-v5';
+const CACHE_NAME = 'logic-puzzle-v6';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
