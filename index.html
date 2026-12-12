@@ -169,7 +169,7 @@
       transform: translateX(20px);
     }
 
-    /* 盤面コンテナ（太線をなくし明るいカード型に） */
+    /* 盤面コンテナ */
     .board-container {
       width: 100%;
       max-width: 440px;
@@ -224,7 +224,7 @@
 
     .cell.mark-x::after {
       content: "×";
-      color: rgba(15, 23, 42, 0.65);
+      color: rgba(15, 23, 42, 0.68);
       font-weight: 900;
       font-size: 1.2em;
     }
@@ -424,17 +424,18 @@
   </div>
 
   <script>
+    // 10色すべてが明確に区別できる高彩度パレット（オレンジの重複を解消）
     const VIVID_COLORS = [
-      '#ff6b6b', // コーラルレッド
-      '#ff9f43', // マンダリンオレンジ
-      '#feca57', // サニーイエロー
-      '#1dd1a1', // エメラルドミント
-      '#48dbfb', // ブライトシアン
-      '#54a0ff', // スカイブルー
-      '#9c88ff', // ビビッドラベンダー
-      '#ff78cb', // キャンディピンク
-      '#a3cb38', // ライムグリーン
-      '#fd9644'  // アプリコット
+      '#ff5e57', // 1. コーラルレッド（赤）
+      '#ff9f1a', // 2. ビビッドオレンジ（橙）
+      '#ffd32a', // 3. サニーイエロー（黄）
+      '#0be881', // 4. エメラルドグリーン（緑）
+      '#00d8d6', // 5. ターコイズシアン（水色）
+      '#3c40c6', // 6. ロイヤルブルー（濃青）
+      '#a55eea', // 7. ビビッドパープル（紫）
+      '#ff6b81', // 8. ローズピンク（桃）
+      '#badc58', // 9. ライムイエローグリーン（黄緑）
+      '#84817a'  // 10. ウォームスレート（グレージュ）
     ];
 
     const MAX_CELLS_8x8 = 12;
@@ -586,6 +587,7 @@
             sizes[i] = 1;
           }
         } else {
+          // 10×10（2個置き）：20個のクイーンを確実に10ペア（10色）に分割
           const used = Array(queens.length).fill(false);
           let regId = 0;
           for (let i = 0; i < queens.length; i++) {
@@ -601,6 +603,7 @@
                 bestJ = j;
               }
             }
+            if (bestJ === -1) break;
             used[bestJ] = true;
             const [r1, c1] = queens[i];
             const [r2, c2] = queens[bestJ];
@@ -610,6 +613,7 @@
             sizes[regId] = 2;
             regId++;
           }
+          if (regId !== size) continue;
 
           let smallCount = 0;
           for (let i = 0; i < size; i++) {
@@ -689,15 +693,18 @@
           }
         }
 
-        if (unassigned === 0 && areAllRegionsConnected(grid, size)) {
+        // 全マス埋まり、かつ全領域(size色すべて)が1塊につながっているか厳密チェック
+        if (unassigned === 0 && areAllRegionsConnected(grid, size, countPerUnit)) {
           return grid;
         }
       }
       return null;
     }
 
-    function areAllRegionsConnected(grid, size) {
+    function areAllRegionsConnected(grid, size, countPerUnit) {
       const dirs = [[-1, 0], [1, 0], [0, -1], [0, 1]];
+      const minRequiredCells = (countPerUnit === 1) ? 1 : 3;
+
       for (let reg = 0; reg < size; reg++) {
         const cells = [];
         for (let r = 0; r < size; r++) {
@@ -705,7 +712,7 @@
             if (grid[r][c] === reg) cells.push([r, c]);
           }
         }
-        if (cells.length === 0) return false;
+        if (cells.length < minRequiredCells) return false;
 
         const visited = new Set([`${cells[0][0]},${cells[0][1]}`]);
         const queue = [cells[0]];
