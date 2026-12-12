@@ -352,6 +352,10 @@
       '#fd9644'  // アプリコット
     ];
 
+    // 1色の最大マス数設定（ここを変更することで難易度を微調整できます）
+    const MAX_CELLS_8x8 = 12;   // 8×8（全64マス/8色・平均8マス）の最大上限
+    const MAX_CELLS_10x10 = 14; // 10×10（全100マス/10色・平均10マス）の最大上限
+
     let currentMode = 8;
     let boardSize = 8;
     let queensPerUnit = 1;
@@ -436,15 +440,16 @@
       return grid;
     }
 
-    // 2. 自然なばらつきで小さめ領域（1〜2マス等）が複数出やすい色分けを生成
-    function generateConnectedRegions(solGrid, size, countPerUnit) {
+    // 2. 最大マス数上限＆程よいヒント領域を含む色分けを生成
+    function generateBalancedRegions(solGrid, size, countPerUnit) {
       const dirs = [[-1, 0], [1, 0], [0, -1], [0, 1]];
+      const globalMaxCap = (size === 8) ? MAX_CELLS_8x8 : MAX_CELLS_10x10;
 
-      for (let attempt = 0; attempt < 80; attempt++) {
+      for (let attempt = 0; attempt < 100; attempt++) {
         const grid = Array.from({ length: size }, () => Array(size).fill(-1));
         const frontiers = Array.from({ length: size }, () => []);
         const sizes = Array(size).fill(0);
-        const maxSizes = Array(size).fill(99);
+        const maxSizes = Array(size).fill(globalMaxCap);
 
         const queens = [];
         for (let r = 0; r < size; r++) {
@@ -458,24 +463,25 @@
         }
 
         if (countPerUnit === 1) {
-          // 8×8：確率的に「1〜2マスの小さい領域」を複数設定（固定パターンにせず自然な易しさに）
-          let smallCount = 0;
+          // 8×8：1〜2マスのヒント領域を「1〜2個だけ」作り、残りは最大12マス以内で均等に広げる
+          let oneCellCount = 0;
+          let twoCellCount = 0;
+
           for (let i = 0; i < size; i++) {
             const rand = Math.random();
-            if (rand < 0.18 && smallCount < 4) {
-              maxSizes[i] = 1; // 1マス色（0〜2個程度）
-              smallCount++;
-            } else if (rand < 0.52 && smallCount < 4) {
-              maxSizes[i] = 2; // 2マス色（2〜3個程度）
-              smallCount++;
-            } else if (rand < 0.70) {
-              maxSizes[i] = 3; // 3マス色
+            if (rand < 0.12 && oneCellCount < 1) {
+              maxSizes[i] = 1; // 1マス色は最大1個まで
+              oneCellCount++;
+            } else if (rand < 0.35 && twoCellCount < 2) {
+              maxSizes[i] = 2; // 2マス色は最大2個まで
+              twoCellCount++;
+            } else if (rand < 0.55) {
+              maxSizes[i] = Math.floor(Math.random() * 3) + 4; // 4〜6マスの中型領域
             }
           }
-          // 最低でも2つは2マス以下の色が含まれるように保証
-          if (smallCount < 2) {
+          // 少なくとも1つは2マス以下のヒントを作る
+          if (oneCellCount + twoCellCount === 0) {
             maxSizes[0] = 2;
-            maxSizes[1] = 2;
           }
 
           for (let i = 0; i < size; i++) {
@@ -487,7 +493,7 @@
             sizes[i] = 1;
           }
         } else {
-          // 10×10（2個置き）：近いペアを優先して領域化し、3〜4マスの小さめ領域を複数作る
+          // 10×10（2個置き）：ペアを作成
           const used = Array(queens.length).fill(false);
           let regId = 0;
           for (let i = 0; i < queens.length; i++) {
@@ -513,31 +519,30 @@
             regId++;
           }
 
-          // 距離が近いペアは3〜5マスに抑えやすくして、10×10でも手がかりを複数作る
-          let compactCount = 0;
+          // 3〜4マスの小さめ領域は合計1〜2個までに抑え、残りは最大14マス以内で均等に広げる
+          let smallCount = 0;
           for (let i = 0; i < size; i++) {
             const [[r1, c1], [r2, c2]] = frontiers[i];
             const dist = Math.abs(r1 - r2) + Math.abs(c1 - c2);
-            if (dist === 2 && compactCount < 2 && Math.random() < 0.75) {
-              maxSizes[i] = 3; // 最小3マス（両端確定のヒント領域）
-              compactCount++;
-            } else if (dist <= 3 && compactCount < 4 && Math.random() < 0.65) {
-              maxSizes[i] = 4; // 4マス領域
-              compactCount++;
-            } else if (dist <= 4 && Math.random() < 0.4) {
-              maxSizes[i] = 5; // 5マス領域
+            if (dist === 2 && smallCount < 1 && Math.random() < 0.6) {
+              maxSizes[i] = 3; // 3マス領域（最大1個）
+              smallCount++;
+            } else if (dist <= 3 && smallCount < 2 && Math.random() < 0.5) {
+              maxSizes[i] = 4; // 4マス領域（最大1〜2個）
+              smallCount++;
             }
           }
         }
 
         let unassigned = size * size - queens.length;
 
+        // 小さい領域が優先的に成長し、大きい領域は最大上限(12 or 14)を超えないよう均等に拡張
         while (unassigned > 0) {
           const activeRegs = [];
           for (let i = 0; i < size; i++) {
             if (frontiers[i].length > 0 && sizes[i] < maxSizes[i]) {
-              // サイズ制限がある領域は早めに目標サイズまで伸ばして連結を確定させる
-              const weight = maxSizes[i] <= 5 ? 3 : 1;
+              // 現在のマス数が少ない領域ほど選ばれやすくしてサイズの偏りを防ぐ
+              const weight = Math.max(1, globalMaxCap - sizes[i]);
               for (let w = 0; w < weight; w++) activeRegs.push(i);
             }
           }
@@ -566,7 +571,7 @@
           }
         }
 
-        // 未割り当てマスは制限のない大きい領域に吸収させる
+        // 未割り当てマスが残った場合、まだ上限(globalMaxCap)に達していない隣接領域に吸収
         let changed = true;
         while (unassigned > 0 && changed) {
           changed = false;
@@ -578,11 +583,17 @@
                   const nr = r + dr, nc = c + dc;
                   if (nr >= 0 && nr < size && nc >= 0 && nc < size && grid[nr][nc] !== -1) {
                     const adjId = grid[nr][nc];
-                    if (maxSizes[adjId] > 5) adjRegs.push(adjId);
+                    if (sizes[adjId] < maxSizes[adjId]) {
+                      adjRegs.push(adjId);
+                    }
                   }
                 }
                 if (adjRegs.length > 0) {
-                  grid[r][c] = adjRegs[Math.floor(Math.random() * adjRegs.length)];
+                  // 最もマス数が少ない隣接領域を選ぶ
+                  adjRegs.sort((a, b) => sizes[a] - sizes[b]);
+                  const chosen = adjRegs[0];
+                  grid[r][c] = chosen;
+                  sizes[chosen]++;
                   unassigned--;
                   changed = true;
                 }
@@ -591,6 +602,7 @@
           }
         }
 
+        // 全マス埋まり、かつ全領域が1塊（連結）で、最大マス数制限も守られていれば採用
         if (unassigned === 0 && areAllRegionsConnected(grid, size)) {
           return grid;
         }
@@ -711,7 +723,7 @@
     function generatePuzzle() {
       while (true) {
         const sol = generateValidSolution(boardSize, queensPerUnit);
-        const regGrid = generateConnectedRegions(sol, boardSize, queensPerUnit);
+        const regGrid = generateBalancedRegions(sol, boardSize, queensPerUnit);
         if (!regGrid) continue;
 
         const isUnique = (boardSize === 8)
