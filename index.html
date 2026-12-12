@@ -339,7 +339,6 @@
   </div>
 
   <script>
-    // 彩度の高い鮮やかな10色パレット
     const VIVID_COLORS = [
       '#ff6b6b', // コーラルレッド
       '#ff9f43', // マンダリンオレンジ
@@ -353,20 +352,18 @@
       '#fd9644'  // アプリコット
     ];
 
-    // ゲーム設定状態
-    let currentMode = 8;      // 8 or 10
-    let boardSize = 8;        // 8 or 10
-    let queensPerUnit = 1;    // 1 or 2
+    let currentMode = 8;
+    let boardSize = 8;
+    let queensPerUnit = 1;
 
-    let solutionGrid = [];    // 0: なし, 1: 正解👑
-    let regions = [];         // boardSize x boardSize のリージョンID (0..boardSize-1)
-    let cellStates = [];      // 0: 空白, 1: ×印, 2: 👑確定
+    let solutionGrid = [];
+    let regions = [];
+    let cellStates = [];
     let lives = 3;
     let isGameOver = false;
     let timerSeconds = 0;
     let timerInterval = null;
 
-    // タッチ・マウス操作用
     let isDragging = false;
     let dragMode = null;
     let lastTapTime = 0;
@@ -379,7 +376,6 @@
     const modalEl = document.getElementById('modal');
     const ruleTitleEl = document.getElementById('rule-title');
 
-    // モード切り替え設定
     function setMode(size) {
       currentMode = size;
       boardSize = size;
@@ -395,19 +391,15 @@
       newGame();
     }
 
-    // 1. 有効なクイーン配置を生成（各行・各列に queensPerUnit 個、隣接禁止）
+    // 1. 有効なクイーン配置を生成
     function generateValidSolution(size, countPerUnit) {
       const grid = Array.from({ length: size }, () => Array(size).fill(0));
       const colCounts = Array(size).fill(0);
 
       function backtrack(row, placedInRow, startCol) {
         if (row === size) return true;
+        if (placedInRow === countPerUnit) return backtrack(row + 1, 0, 0);
 
-        if (placedInRow === countPerUnit) {
-          return backtrack(row + 1, 0, 0);
-        }
-
-        // 候補列をシャッフルして多様性を出す
         const cols = [];
         for (let c = startCol; c < size; c++) cols.push(c);
         for (let i = cols.length - 1; i > 0; i--) {
@@ -418,7 +410,6 @@
         for (const c of cols) {
           if (colCounts[c] >= countPerUnit) continue;
 
-          // 周囲8マスに既に👑があれば不可
           let adjacent = false;
           for (let dr = -1; dr <= 1; dr++) {
             for (let dc = -1; dc <= 1; dc++) {
@@ -434,10 +425,7 @@
 
           grid[row][c] = 1;
           colCounts[c]++;
-
-          // 同じ行の次の配置は c + 2 以降から探す（同一行隣接の枝刈り）
           if (backtrack(row, placedInRow + 1, c + 2)) return true;
-
           grid[row][c] = 0;
           colCounts[c]--;
         }
@@ -448,39 +436,58 @@
       return grid;
     }
 
-    // 2. 全領域が「必ず1塊（連結）」になるように色分けを生成
+    // 2. 自然なばらつきで小さめ領域（1〜2マス等）が複数出やすい色分けを生成
     function generateConnectedRegions(solGrid, size, countPerUnit) {
       const dirs = [[-1, 0], [1, 0], [0, -1], [0, 1]];
 
-      // 全領域が1塊になるまで最大100回リトライ
-      for (let attempt = 0; attempt < 100; attempt++) {
+      for (let attempt = 0; attempt < 80; attempt++) {
         const grid = Array.from({ length: size }, () => Array(size).fill(-1));
         const frontiers = Array.from({ length: size }, () => []);
         const sizes = Array(size).fill(0);
+        const maxSizes = Array(size).fill(99);
 
-        // クイーンの座標を収集
         const queens = [];
         for (let r = 0; r < size; r++) {
           for (let c = 0; c < size; c++) {
             if (solGrid[r][c] === 1) queens.push([r, c]);
           }
         }
-        // シャッフル
         for (let i = queens.length - 1; i > 0; i--) {
           const j = Math.floor(Math.random() * (i + 1));
           [queens[i], queens[j]] = [queens[j], queens[i]];
         }
 
         if (countPerUnit === 1) {
-          // 8×8: 各領域に1個ずつ種をまく
+          // 8×8：確率的に「1〜2マスの小さい領域」を複数設定（固定パターンにせず自然な易しさに）
+          let smallCount = 0;
+          for (let i = 0; i < size; i++) {
+            const rand = Math.random();
+            if (rand < 0.18 && smallCount < 4) {
+              maxSizes[i] = 1; // 1マス色（0〜2個程度）
+              smallCount++;
+            } else if (rand < 0.52 && smallCount < 4) {
+              maxSizes[i] = 2; // 2マス色（2〜3個程度）
+              smallCount++;
+            } else if (rand < 0.70) {
+              maxSizes[i] = 3; // 3マス色
+            }
+          }
+          // 最低でも2つは2マス以下の色が含まれるように保証
+          if (smallCount < 2) {
+            maxSizes[0] = 2;
+            maxSizes[1] = 2;
+          }
+
           for (let i = 0; i < size; i++) {
             const [r, c] = queens[i];
             grid[r][c] = i;
-            frontiers[i].push([r, c]);
+            if (maxSizes[i] > 1) {
+              frontiers[i].push([r, c]);
+            }
             sizes[i] = 1;
           }
         } else {
-          // 10×10（2個置き）: 近い2つのクイーンをペアにして同じ領域IDを割り当てる（連結しやすくなる）
+          // 10×10（2個置き）：近いペアを優先して領域化し、3〜4マスの小さめ領域を複数作る
           const used = Array(queens.length).fill(false);
           let regId = 0;
           for (let i = 0; i < queens.length; i++) {
@@ -505,16 +512,32 @@
             sizes[regId] = 2;
             regId++;
           }
+
+          // 距離が近いペアは3〜5マスに抑えやすくして、10×10でも手がかりを複数作る
+          let compactCount = 0;
+          for (let i = 0; i < size; i++) {
+            const [[r1, c1], [r2, c2]] = frontiers[i];
+            const dist = Math.abs(r1 - r2) + Math.abs(c1 - c2);
+            if (dist === 2 && compactCount < 2 && Math.random() < 0.75) {
+              maxSizes[i] = 3; // 最小3マス（両端確定のヒント領域）
+              compactCount++;
+            } else if (dist <= 3 && compactCount < 4 && Math.random() < 0.65) {
+              maxSizes[i] = 4; // 4マス領域
+              compactCount++;
+            } else if (dist <= 4 && Math.random() < 0.4) {
+              maxSizes[i] = 5; // 5マス領域
+            }
+          }
         }
 
         let unassigned = size * size - queens.length;
 
-        // 隣接マスにのみランダム成長させる
         while (unassigned > 0) {
           const activeRegs = [];
           for (let i = 0; i < size; i++) {
-            if (frontiers[i].length > 0) {
-              const weight = sizes[i] < 4 ? 3 : 1;
+            if (frontiers[i].length > 0 && sizes[i] < maxSizes[i]) {
+              // サイズ制限がある領域は早めに目標サイズまで伸ばして連結を確定させる
+              const weight = maxSizes[i] <= 5 ? 3 : 1;
               for (let w = 0; w < weight; w++) activeRegs.push(i);
             }
           }
@@ -543,7 +566,7 @@
           }
         }
 
-        // 未割り当てマスが残った場合、隣接する既存領域に吸収させる
+        // 未割り当てマスは制限のない大きい領域に吸収させる
         let changed = true;
         while (unassigned > 0 && changed) {
           changed = false;
@@ -554,7 +577,8 @@
                 for (const [dr, dc] of dirs) {
                   const nr = r + dr, nc = c + dc;
                   if (nr >= 0 && nr < size && nc >= 0 && nc < size && grid[nr][nc] !== -1) {
-                    adjRegs.push(grid[nr][nc]);
+                    const adjId = grid[nr][nc];
+                    if (maxSizes[adjId] > 5) adjRegs.push(adjId);
                   }
                 }
                 if (adjRegs.length > 0) {
@@ -567,7 +591,6 @@
           }
         }
 
-        // 最終検証：全領域が完全に1塊（連結）になっているかBFSでチェック
         if (unassigned === 0 && areAllRegionsConnected(grid, size)) {
           return grid;
         }
@@ -575,7 +598,7 @@
       return null;
     }
 
-    // BFS（幅優先探索）で各色が1つの塊につながっているか厳密チェック
+    // BFS（幅優先探索）で全領域が1塊につながっているかチェック
     function areAllRegionsConnected(grid, size) {
       const dirs = [[-1, 0], [1, 0], [0, -1], [0, 1]];
       for (let reg = 0; reg < size; reg++) {
@@ -600,13 +623,12 @@
             }
           }
         }
-        // 領域内の全マス数と、1塊で辿れたマス数が一致しなければ分断されている
         if (visited.size !== cells.length) return false;
       }
       return true;
     }
 
-    // 3. 唯一解チェック（8×8モード用：高速バックトラッキング）
+    // 3. 唯一解チェック（8×8モード）
     function hasUniqueSolution8(regGrid) {
       let solutionCount = 0;
       let usedColsMask = 0;
@@ -636,7 +658,7 @@
       return solutionCount === 1;
     }
 
-    // 4. 唯一解チェック（10×10・2個置きモード用：高速バックトラッキング）
+    // 4. 唯一解チェック（10×10・2個置きモード）
     function hasUniqueSolution10(regGrid) {
       let solutionCount = 0;
       const colCounts = Array(10).fill(0);
@@ -652,8 +674,6 @@
           backtrack(row + 1, 0, 0);
           return;
         }
-
-        // 残り列数で2個置けない場合は枝刈り
         if (10 - startCol < (2 - placedInRow)) return;
 
         for (let col = startCol; col < 10; col++) {
@@ -661,7 +681,6 @@
           const reg = regGrid[row][col];
           if (regCounts[reg] >= 2) continue;
 
-          // 1つ上の行との隣接チェック（同一行は col + 2 でスキップ済み）
           if (row > 0) {
             if ((col > 0 && placed[row - 1][col - 1]) ||
                 placed[row - 1][col] ||
@@ -688,13 +707,9 @@
       return solutionCount === 1;
     }
 
-    // パズル生成の統括
+    // 100%唯一解が確認できるまで生成
     function generatePuzzle() {
-      let attempts = 0;
-      const maxAttempts = (boardSize === 8) ? 400 : 120;
-
       while (true) {
-        attempts++;
         const sol = generateValidSolution(boardSize, queensPerUnit);
         const regGrid = generateConnectedRegions(sol, boardSize, queensPerUnit);
         if (!regGrid) continue;
@@ -703,13 +718,12 @@
           ? hasUniqueSolution8(regGrid)
           : hasUniqueSolution10(regGrid);
 
-        if (isUnique || attempts >= maxAttempts) {
+        if (isUnique) {
           return { sol, regGrid };
         }
       }
     }
 
-    // 新規ゲーム開始
     function newGame() {
       const puzzle = generatePuzzle();
       solutionGrid = puzzle.sol;
@@ -757,7 +771,6 @@
       livesEl.textContent = '❤️'.repeat(Math.max(0, lives)) + '🖤'.repeat(Math.max(0, 3 - lives));
     }
 
-    // 盤面描画
     function renderBoard() {
       boardEl.innerHTML = '';
       boardEl.style.gridTemplateColumns = `repeat(${boardSize}, 1fr)`;
@@ -793,19 +806,16 @@
       return boardEl.querySelector(`.cell[data-r="${r}"][data-c="${c}"]`);
     }
 
-    // ダブルタップによる👑配置判定
     function tryPlaceQueen(r, c) {
       if (isGameOver || cellStates[r][c] === 2) return;
 
       if (solutionGrid[r][c] === 1) {
-        // 正解配置
         cellStates[r][c] = 2;
         updateCellVisual(getCellElement(r, c), r, c);
         autoFillXAround(r, c);
         updateStatus();
         checkWin();
       } else {
-        // 不正解：周囲が赤く点滅して警告し、ライフを1減らす
         lives--;
         updateStatus();
         const cell = getCellElement(r, c);
@@ -824,11 +834,9 @@
       }
     }
 
-    // 確定配置時にルール上置けなくなるマスに自動で×をつける
     function autoFillXAround(qr, qc) {
       const targetReg = regions[qr][qc];
 
-      // 1. 周囲8マスは必ず×
       for (let dr = -1; dr <= 1; dr++) {
         for (let dc = -1; dc <= 1; dc++) {
           if (dr === 0 && dc === 0) continue;
@@ -840,7 +848,6 @@
         }
       }
 
-      // 2. 同じ行の配置数が上限(queensPerUnit)に達したら残りの行マスを×
       let rowCount = 0;
       for (let c = 0; c < boardSize; c++) if (cellStates[qr][c] === 2) rowCount++;
       if (rowCount >= queensPerUnit) {
@@ -852,7 +859,6 @@
         }
       }
 
-      // 3. 同じ列の配置数が上限(queensPerUnit)に達したら残りの列マスを×
       let colCount = 0;
       for (let r = 0; r < boardSize; r++) if (cellStates[r][qc] === 2) colCount++;
       if (colCount >= queensPerUnit) {
@@ -864,7 +870,6 @@
         }
       }
 
-      // 4. 同じ色の配置数が上限(queensPerUnit)に達したら残りの同色マスを×
       let regCount = 0;
       for (let r = 0; r < boardSize; r++) {
         for (let c = 0; c < boardSize; c++) {
@@ -912,7 +917,6 @@
       modalEl.classList.add('active');
     }
 
-    // ポインター操作（タップ・ダブルタップ・ドラッグなぞり）
     function handlePointerDown(e) {
       if (isGameOver) return;
       const cell = e.target.closest('.cell');
@@ -922,7 +926,6 @@
       const c = Number(cell.dataset.c);
       const now = Date.now();
 
-      // ダブルタップ判定（320ms以内）
       if (lastTapCell === `${r},${c}` && (now - lastTapTime) < 320) {
         isDragging = false;
         lastTapTime = 0;
@@ -981,7 +984,6 @@
     document.getElementById('btn-reset').addEventListener('click', resetCurrentBoard);
     document.getElementById('btn-new').addEventListener('click', newGame);
 
-    // Service Worker 登録
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {
         navigator.serviceWorker.register('./sw.js')
@@ -989,7 +991,6 @@
       });
     }
 
-    // 初期起動（8×8モード）
     setMode(8);
   </script>
 </body>
